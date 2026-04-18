@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🚀 Missile Simulator (Fixed)</title>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="https://unpkg.com/globe.gl@2.31.0/dist/globe.gl.min.js"></script>
+
+<style>
+body { margin:0; overflow:hidden; background:#000; font-family:system-ui; }
+#globeContainer { width:100vw; height:100vh; }
+
+#controls {
+    position:absolute; top:10px; left:10px;
+    background:rgba(255,255,255,0.95);
+    padding:15px; border-radius:12px;
+    width:280px;
+}
+button { width:100%; padding:10px; margin-top:6px; }
+
+.status { margin-top:10px; padding:10px; background:#eee; border-radius:10px; text-align:center; }
+
+input {
+    width:100%; padding:6px; margin-top:4px;
+}
+.coordBox {
+    margin-top:8px;
+    font-size:13px;
+    background:#f5f5f5;
+    padding:6px;
+    border-radius:6px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="globeContainer"></div>
+
+<div id="controls">
+    <h3>🚀 Missile Simulator</h3>
+
+    <!-- 📌 MANUAL INPUT -->
+    <b>Launch Coordinates</b>
+    <input id="lat1" placeholder="Latitude">
+    <input id="lng1" placeholder="Longitude">
+
+    <b>Target Coordinates</b>
+    <input id="lat2" placeholder="Latitude">
+    <input id="lng2" placeholder="Longitude">
+
+    <button onclick="setCoordinates()">Set Coordinates</button>
+
+    <button onclick="launch()">Launch</button>
+    <button onclick="resetAll()">Reset</button>
+
+    <!-- 📍 DISPLAY -->
+    <div class="coordBox" id="coordDisplay">
+        Launch: - <br> Target: -
+    </div>
+
+    <div class="status" id="status">Tap globe twice</div>
+</div>
+
+<script>
+
+// 🌍 INIT
+const globe = Globe()
+.globeImageUrl('//unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
+.bumpImageUrl('//unpkg.com/three-globe/example/img/earth-topology.png')
+.backgroundColor('#000')
+(document.getElementById('globeContainer'));
+
+// 💡 LIGHT
+const light = new THREE.PointLight(0xffffff, 2);
+light.position.set(0,0,0);
+globe.scene().add(light);
+
+// VARIABLES
+let launchPoint=null, targetPoint=null;
+let missileMesh=null;
+let animId=null;
+
+// 📍 CLICK SET
+globe.onGlobeClick(({lat,lng})=>{
+    if(!launchPoint){
+        launchPoint={lat,lng};
+        document.getElementById('status').innerText="Launch set";
+    } else if(!targetPoint){
+        targetPoint={lat,lng};
+        document.getElementById('status').innerText="Target set";
+    }
+    drawPoints();
+    updateDisplay();
+});
+
+// 🧾 UPDATE DISPLAY
+function updateDisplay(){
+    document.getElementById('coordDisplay').innerHTML =
+        `Launch: ${launchPoint ? launchPoint.lat.toFixed(2)+', '+launchPoint.lng.toFixed(2) : '-'} <br>
+         Target: ${targetPoint ? targetPoint.lat.toFixed(2)+', '+targetPoint.lng.toFixed(2) : '-'}`;
+}
+
+// 📌 SET FROM INPUT
+function setCoordinates(){
+    const lat1 = parseFloat(document.getElementById('lat1').value);
+    const lng1 = parseFloat(document.getElementById('lng1').value);
+    const lat2 = parseFloat(document.getElementById('lat2').value);
+    const lng2 = parseFloat(document.getElementById('lng2').value);
+
+    if(isNaN(lat1)||isNaN(lng1)||isNaN(lat2)||isNaN(lng2)){
+        alert("Invalid coordinates");
+        return;
+    }
+
+    launchPoint = {lat:lat1, lng:lng1};
+    targetPoint = {lat:lat2, lng:lng2};
+
+    drawPoints();
+    updateDisplay();
+
+    document.getElementById('status').innerText="Coordinates set";
+}
+
+// DRAW POINTS
+function drawPoints(){
+    const pts=[];
+    if(launchPoint) pts.push({...launchPoint, color:'orange'});
+    if(targetPoint) pts.push({...targetPoint, color:'red'});
+
+    globe.pointsData(pts)
+    .pointColor(d=>d.color)
+    .pointRadius(0.6)
+    .pointAltitude(0.02);
+}
+
+// 🌐 GREAT CIRCLE
+function interpolateGC(lat1, lon1, lat2, lon2, f){
+    const φ1=lat1*Math.PI/180, λ1=lon1*Math.PI/180;
+    const φ2=lat2*Math.PI/180, λ2=lon2*Math.PI/180;
+
+    const d = 2*Math.asin(Math.sqrt(
+        Math.sin((φ2-φ1)/2)**2 +
+        Math.cos(φ1)*Math.cos(φ2)*Math.sin((λ2-λ1)/2)**2
+    ));
+
+    if(d===0) return {lat:lat1,lng:lon1};
+
+    const A=Math.sin((1-f)*d)/Math.sin(d);
+    const B=Math.sin(f*d)/Math.sin(d);
+
+    const x=A*Math.cos(φ1)*Math.cos(λ1)+B*Math.cos(φ2)*Math.cos(λ2);
+    const y=A*Math.cos(φ1)*Math.sin(λ1)+B*Math.cos(φ2)*Math.sin(λ2);
+    const z=A*Math.sin(φ1)+B*Math.sin(φ2);
+
+    return {
+        lat: Math.atan2(z,Math.sqrt(x*x+y*y))*180/Math.PI,
+        lng: Math.atan2(y,x)*180/Math.PI
+    };
+}
+
+// 🚀 CREATE MISSILE
+function createMissile(){
+    const geometry = new THREE.ConeGeometry(0.08, 0.25, 12);
+    const material = new THREE.MeshStandardMaterial({
+        color:0xffffff,
+        emissive:0xffaa00,
+        emissiveIntensity:1.5
+    });
+    missileMesh = new THREE.Mesh(geometry, material);
+    globe.scene().add(missileMesh);
+}
+
+// 🚀 LAUNCH (UNCHANGED)
+function launch(){
+
+    if(!launchPoint || !targetPoint){
+        alert("Select launch and target");
+        return;
+    }
+
+    if(missileMesh) globe.scene().remove(missileMesh);
+    createMissile();
+
+    let progress=0;
+    const maxHeight=1.2;
+
+    function animate(){
+
+        progress += 0.004 + 0.003*Math.sin(progress*Math.PI);
+
+        if(progress>=1){
+            impact();
+            return;
+        }
+
+        const pos = interpolateGC(
+            launchPoint.lat, launchPoint.lng,
+            targetPoint.lat, targetPoint.lng,
+            progress
+        );
+
+        const height = maxHeight * Math.sin(Math.PI*progress);
+
+        const current = globe.getCoords(pos.lat, pos.lng, height + 0.02);
+
+        const nextPos = interpolateGC(
+            launchPoint.lat, launchPoint.lng,
+            targetPoint.lat, targetPoint.lng,
+            Math.min(progress+0.01,1)
+        );
+
+        const next = globe.getCoords(nextPos.lat, nextPos.lng, height + 0.02);
+
+        const dir = new THREE.Vector3(
+            next.x-current.x,
+            next.y-current.y,
+            next.z-current.z
+        ).normalize();
+
+        missileMesh.position.set(current.x, current.y, current.z);
+
+        missileMesh.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0,1,0),
+            dir
+        );
+
+        globe.pointOfView({
+            lat:pos.lat,
+            lng:pos.lng,
+            altitude:1.5
+        }, 100);
+
+        animId=requestAnimationFrame(animate);
+    }
+
+    animate();
+}
+
+// 💥 IMPACT (UNCHANGED)
+function impact(){
+    document.getElementById('status').innerText="💥 Impact";
+
+    globe.pointOfView({
+        lat:targetPoint.lat,
+        lng:targetPoint.lng,
+        altitude:0.8
+    },1500);
+
+    globe.ringsData([{
+        lat:targetPoint.lat,
+        lng:targetPoint.lng,
+        maxR:3,
+        propagationSpeed:4,
+        repeatPeriod:1500
+    }]);
+
+    setTimeout(()=>{
+        globe.ringsData([]);
+        if(missileMesh) globe.scene().remove(missileMesh);
+    },2000);
+}
+
+// 🔄 RESET
+function resetAll(){
+    launchPoint=targetPoint=null;
+    globe.pointsData([]);
+    globe.ringsData([]);
+    if(missileMesh) globe.scene().remove(missileMesh);
+    cancelAnimationFrame(animId);
+    document.getElementById('status').innerText="Reset";
+    updateDisplay();
+}
+
+// START VIEW
+globe.pointOfView({lat:30,lng:70,altitude:3},2000);
+
+</script>
+
+</body>
+</html>
